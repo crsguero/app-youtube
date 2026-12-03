@@ -1,0 +1,216 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+  <meta charset="UTF-8" />
+  <title>YouTube</title>
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover" />
+  <link rel="icon" type="image/svg+xml" href="favicon.svg" />
+  <link rel="apple-touch-icon" href="favicon.svg" />
+
+  <link rel="preconnect" href="https://fonts.googleapis.com" />
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+  <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&display=swap" rel="stylesheet" />
+  <link rel="stylesheet" href="styles.css" />
+  <script src="https://www.gstatic.com/firebasejs/10.12.0/firebase-app-compat.js"></script>
+  <script src="https://www.gstatic.com/firebasejs/10.12.0/firebase-database-compat.js"></script>
+  <script src="https://www.gstatic.com/firebasejs/10.12.0/firebase-auth-compat.js"></script>
+</head>
+
+<body>
+
+  <div id="auth-loading">
+    <span class="auth-loading-spinner"></span>
+  </div>
+
+  <div id="login-overlay" class="login-overlay" hidden>
+    <div class="login-card">
+      <div class="login-brand">YouTube</div>
+      <h1 class="login-title">Acceder</h1>
+      <form id="login-form" class="login-form">
+        <div class="login-field-group">
+          <label for="login-email">Email</label>
+          <input type="email" id="login-email" placeholder="tu@email.com" autocomplete="email" required />
+        </div>
+        <div class="login-field-group">
+          <label for="login-password">Contraseña</label>
+          <input type="password" id="login-password" placeholder="••••••••" autocomplete="current-password" required />
+        </div>
+        <p id="login-error" class="login-error"></p>
+        <button type="submit" class="login-btn">Entrar</button>
+      </form>
+    </div>
+  </div>
+
+  <div id="app-layout" hidden>
+
+    <!-- Rail: en escritorio va a la izquierda; en móvil, abajo -->
+    <nav class="rail">
+      <button type="button" class="rail-btn" data-section="medias">
+        <svg viewBox="0 0 24 24" fill="none"><circle cx="12" cy="12" r="9" stroke="currentColor" stroke-width="1.5"/><path d="M12 3a9 9 0 0 1 0 18" fill="currentColor" opacity=".18"/><path d="M10 8.8v6.4l5-3.2-5-3.2z" stroke="currentColor" stroke-width="1.5" stroke-linejoin="round"/></svg>
+        <p>A medias</p>
+      </button>
+      <button type="button" class="rail-btn" data-section="novedades">
+        <svg viewBox="0 0 24 24" fill="none"><path d="M6 9a6 6 0 1 1 12 0c0 6 2.5 7.5 2.5 7.5h-17S6 15 6 9z" stroke="currentColor" stroke-width="1.5" stroke-linejoin="round"/><path d="M10 20a2 2 0 0 0 4 0" stroke="currentColor" stroke-width="1.5" stroke-linecap="round"/></svg>
+        <p>Novedades</p>
+        <span class="rail-badge" id="badge-novedades" hidden></span>
+      </button>
+      <button type="button" class="rail-btn" data-section="canales">
+        <svg viewBox="0 0 24 24" fill="none"><rect x="3" y="5" width="18" height="13" rx="3" stroke="currentColor" stroke-width="1.5"/><path d="M8 21h8" stroke="currentColor" stroke-width="1.5" stroke-linecap="round"/><path d="M10.5 9.3v4.4l3.6-2.2-3.6-2.2z" fill="currentColor"/></svg>
+        <p>Canales</p>
+      </button>
+      <div class="rail-spacer"></div>
+      <button type="button" class="rail-btn" data-section="ajustes">
+        <svg viewBox="0 0 24 24" fill="none"><circle cx="12" cy="12" r="3" stroke="currentColor" stroke-width="1.5"/><path d="M19.4 15a1.7 1.7 0 0 0 .3 1.8l.1.1a2 2 0 1 1-2.8 2.8l-.1-.1a1.7 1.7 0 0 0-1.8-.3 1.7 1.7 0 0 0-1 1.5V21a2 2 0 1 1-4 0v-.1a1.7 1.7 0 0 0-1.1-1.5 1.7 1.7 0 0 0-1.8.3l-.1.1a2 2 0 1 1-2.8-2.8l.1-.1a1.7 1.7 0 0 0 .3-1.8 1.7 1.7 0 0 0-1.5-1H3a2 2 0 1 1 0-4h.1a1.7 1.7 0 0 0 1.5-1.1 1.7 1.7 0 0 0-.3-1.8l-.1-.1a2 2 0 1 1 2.8-2.8l.1.1a1.7 1.7 0 0 0 1.8.3H9a1.7 1.7 0 0 0 1-1.5V3a2 2 0 1 1 4 0v.1a1.7 1.7 0 0 0 1 1.5 1.7 1.7 0 0 0 1.8-.3l.1-.1a2 2 0 1 1 2.8 2.8l-.1.1a1.7 1.7 0 0 0-.3 1.8V9a1.7 1.7 0 0 0 1.5 1H21a2 2 0 1 1 0 4h-.1a1.7 1.7 0 0 0-1.5 1z" stroke="currentColor" stroke-width="1.5"/></svg>
+        <p>Ajustes</p>
+      </button>
+    </nav>
+
+    <main class="content">
+
+      <!-- ── A medias ── -->
+      <section class="view" id="view-medias" hidden>
+        <header class="header">
+          <h2>A medias</h2>
+          <button type="button" class="btn btn-primary" id="add-video-btn">
+            <svg viewBox="0 0 24 24" fill="none"><path d="M12 5v14M5 12h14" stroke="currentColor" stroke-width="2" stroke-linecap="round"/></svg>
+            Añadir vídeo
+          </button>
+        </header>
+        <ul class="video-list" id="medias-list"></ul>
+      </section>
+
+      <!-- ── Novedades ── -->
+      <section class="view" id="view-novedades" hidden>
+        <header class="header">
+          <h2>Novedades</h2>
+          <div class="header-actions">
+            <button type="button" class="btn btn-ghost" id="dismiss-all-btn">Descartar todas</button>
+            <button type="button" class="btn btn-primary" id="refresh-btn">
+              <svg viewBox="0 0 24 24" fill="none"><path d="M20 11a8 8 0 1 0-2.3 5.7M20 4v7h-7" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></svg>
+              <span>Actualizar</span>
+            </button>
+          </div>
+        </header>
+        <div class="tabs" id="novedades-tabs">
+          <button type="button" class="tab" data-tab="vlog">Vlogs <span class="tab-count" id="count-vlog"></span></button>
+          <button type="button" class="tab" data-tab="podcast">Podcasts <span class="tab-count" id="count-podcast"></span></button>
+          <button type="button" class="tab" data-tab="sin" id="tab-sin" hidden>Sin categoría <span class="tab-count" id="count-sin"></span></button>
+          <button type="button" class="tab" data-tab="terminados">Terminados <span class="tab-count" id="count-terminados"></span></button>
+        </div>
+        <p class="status-line" id="feed-status"></p>
+        <div id="feed-list"></div>
+      </section>
+
+      <!-- ── Canales ── -->
+      <section class="view" id="view-canales" hidden>
+        <header class="header">
+          <h2>Canales</h2>
+        </header>
+        <form class="inline-form" id="channel-form" autocomplete="off">
+          <input type="text" class="text-input" id="channel-input"
+                 placeholder="Enlace del canal o @nombre (p. ej. youtube.com/@canal)" />
+          <div class="segmented" role="radiogroup" aria-label="Categoría del canal">
+            <label class="seg"><input type="radio" name="channel-category" value="podcast" /><span>Podcast</span></label>
+            <label class="seg"><input type="radio" name="channel-category" value="vlog" /><span>Vlog</span></label>
+          </div>
+          <button type="submit" class="btn btn-primary" id="channel-submit">Añadir</button>
+        </form>
+        <p class="form-hint">En YouTube, entra en el canal, pulsa Compartir → Copiar enlace y pégalo aquí.</p>
+        <ul class="channel-list" id="channel-list"></ul>
+      </section>
+
+      <!-- ── Ajustes ── -->
+      <section class="view" id="view-ajustes" hidden>
+        <header class="header">
+          <h2>Ajustes</h2>
+        </header>
+
+        <div class="settings-block">
+          <h3>Clave de YouTube</h3>
+          <p class="settings-text">La app la usa para saber qué vídeos nuevos han subido tus canales. Es gratis y solo la tienes que poner una vez: se guarda en tu cuenta y vale para todos tus dispositivos.</p>
+          <form class="inline-form" id="apikey-form" autocomplete="off">
+            <input type="text" class="text-input mono" id="apikey-input" placeholder="AIza…" spellcheck="false" />
+            <button type="submit" class="btn btn-primary">Guardar</button>
+          </form>
+          <p class="form-hint" id="apikey-status"></p>
+
+          <details class="help">
+            <summary>Cómo conseguir la clave (unos 5 minutos)</summary>
+            <ol>
+              <li>Entra en <a href="https://console.cloud.google.com/" target="_blank" rel="noopener">console.cloud.google.com</a> con tu cuenta de Google. Arriba, elige un proyecto: puedes usar el de tus apps (<b>app-tareas-f38e5</b>) o crear uno nuevo.</li>
+              <li>Ve a <b>APIs y servicios → Biblioteca</b>, busca <b>YouTube Data API v3</b> y pulsa <b>Habilitar</b>.</li>
+              <li>Ve a <b>APIs y servicios → Credenciales → Crear credenciales → Clave de API</b>. Copia la clave.</li>
+              <li>Recomendado: edita la clave y, en <b>Restricciones de API</b>, deja solo <b>YouTube Data API v3</b>. Si además la limitas a sitios web, añade <code>https://crsguero.github.io/*</code> (y <code>http://localhost:*/*</code> si la pruebas en el ordenador).</li>
+              <li>Pégala arriba y pulsa Guardar.</li>
+            </ol>
+          </details>
+        </div>
+
+        <div class="settings-block">
+          <h3>Novedades</h3>
+          <label class="cb">
+            <input type="checkbox" class="cb-input" id="hide-shorts" />
+            <span class="cb-box"></span>
+            <span>Ocultar Shorts y directos</span>
+          </label>
+          <p class="form-hint">Las novedades muestran los vídeos de los últimos 14 días. Se actualizan solas al abrir la app (cada 30 min como mucho).</p>
+        </div>
+
+        <div class="settings-block">
+          <h3>Sesión</h3>
+          <p class="settings-text" id="session-email"></p>
+          <p class="settings-text" id="sync-status"></p>
+          <button type="button" class="btn btn-ghost" id="logout-btn">Cerrar sesión</button>
+        </div>
+      </section>
+
+    </main>
+  </div>
+
+  <!-- ── Reproductor ── -->
+  <div class="overlay player-overlay" id="player-overlay" hidden>
+    <div class="player-card" role="dialog" aria-modal="true" aria-labelledby="player-title">
+      <div class="player-frame"><div id="player"></div></div>
+      <div class="player-info">
+        <div class="player-text">
+          <h3 id="player-title"></h3>
+          <p id="player-sub"></p>
+        </div>
+        <div class="player-actions">
+          <a class="btn btn-ghost" id="player-open-yt" target="_blank" rel="noopener">Abrir en YouTube</a>
+          <button type="button" class="btn btn-ghost" id="player-done">Marcar como terminado</button>
+          <button type="button" class="btn btn-primary" id="player-close">Cerrar</button>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <!-- ── Modal: añadir vídeo / editar minuto ── -->
+  <div class="overlay" id="modal-overlay" hidden>
+    <form class="modal" id="modal-form" autocomplete="off" role="dialog" aria-modal="true" aria-labelledby="modal-title">
+      <h3 id="modal-title"></h3>
+      <div class="field" id="modal-url-field">
+        <label for="modal-url">Enlace del vídeo</label>
+        <input type="text" class="text-input" id="modal-url" placeholder="https://youtu.be/…" />
+      </div>
+      <div class="field">
+        <label for="modal-time">Minuto por el que vas</label>
+        <input type="text" class="text-input" id="modal-time" placeholder="12:30" inputmode="numeric" />
+      </div>
+      <p class="form-hint" id="modal-hint">Formato minutos:segundos (12:30) u horas:minutos:segundos (1:05:00).</p>
+      <p class="form-error" id="modal-error"></p>
+      <div class="modal-actions">
+        <button type="button" class="btn btn-ghost" id="modal-cancel">Cancelar</button>
+        <button type="submit" class="btn btn-primary" id="modal-submit">Guardar</button>
+      </div>
+    </form>
+  </div>
+
+  <div class="toast" id="toast" hidden></div>
+
+  <!-- Aviso de sincronización: solo sale si hay error o no hay conexión -->
+  <div class="sync-note" id="sync-note" role="status" hidden></div>
+
+  <script src="app.js"></script>
+</body>
+</html>
