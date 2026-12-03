@@ -1,8 +1,9 @@
 # App YouTube
 
-Lleva los vídeos de YouTube que se han quedado a medias y avisa de los vídeos
-nuevos de los canales que se siguen. Tres archivos: `index.html`, `styles.css`
-y `app.js` (sin dependencias salvo Firebase y la IFrame API de YouTube).
+Avisa de los vídeos nuevos de los canales que se siguen y lleva la lista de
+los terminados. Tres archivos: `index.html`, `styles.css` y `app.js` (sin
+dependencias salvo Firebase). Los vídeos se ven en YouTube: la app no tiene
+reproductor propio.
 
 ## QA
 No usar herramientas de preview (screenshot, snapshot, eval, DOM inspection) para verificar cambios.
@@ -10,11 +11,11 @@ La usuaria hace el QA manualmente. Tras implementar, informar de los cambios y e
 
 ## Secciones (rail; en móvil, barra inferior)
 
-- **A medias**: una sola lista, sin pestañas (`renderMedias`). Cada fila:
-  miniatura con barra de progreso, minuto guardado y lo que queda. Acciones:
-  cambiar minuto (modal), abrir en YouTube en ese minuto (`&t=`), marcar como
-  terminado (pasa a Novedades → Terminados). "Añadir vídeo" pide enlace +
-  minuto (si el enlace trae `?t=`, rellena el minuto).
+Son tres: Novedades (la de por defecto), Canales y Ajustes. Hubo una cuarta,
+**A medias**, con un reproductor propio que apuntaba el minuto: se quitó, y con
+ella el reproductor y el modal de añadir vídeo. Si en `localStorage` quedaba
+`yt-seccion = 'medias'`, se abre Novedades (`SECTIONS`).
+
 - **Novedades**: pestañas *Vlogs*, *Podcasts*, *Sin categoría* (solo si tiene
   algo) y *Terminados* (`novedadesTab`, solo en memoria; empieza en Vlogs).
   La categoría se lee del canal (`feedCategory`), así que cambiarla mueve sus
@@ -22,12 +23,13 @@ La usuaria hace el QA manualmente. Tras implementar, informar de los cambios y e
   - *Podcasts / Vlogs / Sin categoría*: vídeos de los últimos 14 días de los canales seguidos que aún
     no se han visto ni descartado, en una sola lista del más reciente al más
     antiguo; cada uno dice su antigüedad ("Hace dos días", `feedAge`). Badge con el número en
-    el rail y en el título de la pestaña del navegador. Acciones de cada fila:
-    ver, abrir en YouTube, marcar como terminado sin verlo aquí (`markFeedDone`: crea la entrada
-    en `videos` y pasa la novedad a `visto`) y descartar.
+    el rail y en el título de la pestaña del navegador. La miniatura y el
+    título abren el vídeo en YouTube (`thumbHtml`, `titleHtml`). Acciones de
+    cada fila: abrir en YouTube, marcar como terminado (`markFeedDone`: crea
+    la entrada en `videos` y pasa la novedad a `visto`) y descartar.
   - *Terminados* (`renderTerminados`): todos los vídeos con `status:
     'terminado'` (vengan o no de un canal), del más reciente al más antiguo.
-    Acciones: abrir en YouTube (desde el principio), volver a A medias o quitar. Aquí no salen "Descartar todas" ni
+    Acciones: abrir en YouTube (desde el principio) o quitar. Aquí no salen "Descartar todas" ni
     la línea de "Comprobado hace…".
 - **Canales**: se añaden a mano pegando enlace, `@nombre`, ID `UC…`, `/user/…`
   o un enlace de vídeo (coge su canal). Lo demás va por `search` (100 de cupo).
@@ -37,20 +39,6 @@ La usuaria hace el QA manualmente. Tras implementar, informar de los cambios y e
   categoría decide en qué pestaña de Novedades salen sus vídeos.
 - **Ajustes**: clave de la YouTube Data API v3, "Ocultar Shorts y directos",
   cerrar sesión.
-
-## Reproductor y minuto guardado
-
-YouTube no deja leer el progreso de la cuenta, así que el minuto solo se guarda
-solo si el vídeo se ve **dentro de la app** (`openPlayer`, IFrame API). Cada 5 s
-(y al pausar, terminar, cerrar o salir de la pestaña) `savePosition` guarda
-`position`/`duration`. Menos de 5 s vistos no crea entrada. Al llegar al 95 %
-(`DONE_RATIO`) pasa a `terminado`. Al reabrir, empieza 3 s antes del minuto
-guardado (o desde 0 si estaba terminado). Abrir una novedad y verla la saca de
-Novedades (`feed/<id>/state = 'visto'`).
-
-La IFrame API no funciona abriendo el `index.html` con `file://`: hay que
-servirla (la versión online o `python3 -m http.server`; ver "Abrir la
-aplicación").
 
 ## Novedades (`refreshFeed`)
 
@@ -73,7 +61,7 @@ días (`FEED_PRUNE`), para no volver a entrar.
 
 | Ruta | Contenido |
 | --- | --- |
-| `youtube/videos/<videoId>` | `id, title, channelTitle, channelId, duration, position, status ('medias'\|'terminado'), addedAt, updatedAt` |
+| `youtube/videos/<videoId>` | Vídeos terminados: `id, title, channelTitle, channelId, duration, position, status ('terminado'), addedAt, updatedAt`. Los que quedaran con `status: 'medias'` de la época de A medias siguen ahí, pero no se ven en ningún sitio. |
 | `youtube/channels/<channelId>` | `id, title, handle, thumb, uploads, category ('podcast'\|'vlog'), addedAt` |
 | `youtube/feed/<videoId>` | `id, title, channelId, channelTitle, publishedAt, duration, live, state ('nuevo'\|'visto'\|'descartado'), addedAt` |
 | `youtube/settings` | `apiKey, hideShorts, lastRefresh` |
@@ -115,14 +103,16 @@ alimentación):
 ## Abrir la aplicación
 
 - **Online** (ordenador, móvil y tablet): https://crsguero.github.io/app-youtube/
-- **En local**: por el reproductor de YouTube no vale abrir el `index.html` con
-  doble clic. Desde la carpeta:
+- **En local**: mejor servirla que abrir el `index.html` con doble clic (con
+  `file://`, si la clave de YouTube está limitada a sitios web, la API la
+  rechaza). Desde la carpeta:
 
   ```
-  python3 -m http.server 8000
+  python3 -m http.server 8010
   ```
 
-  y abrir `http://localhost:8000`.
+  y abrir `http://localhost:8010`. ⚠️ El 8000 no: lo usa el servidor local de
+  App Tareas, y en esa dirección se vería App Tareas.
 
 En ambos casos se entra con email y contraseña (las mismas cuentas que el resto
 de apps). Local y online comparten la misma base de datos en la nube, así que

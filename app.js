@@ -18,14 +18,13 @@ const YT_API = 'https://www.googleapis.com/youtube/v3/';
 const FEED_WINDOW   = 14 * 864e5;   // novedades: vídeos de los últimos 14 días
 const FEED_PRUNE    = 30 * 864e5;   // se borran del todo pasados 30 días
 const AUTO_REFRESH  = 30 * 60e3;    // como mucho, una comprobación cada 30 min
-const DONE_RATIO    = 0.95;         // a partir del 95 % cuenta como terminado
-const MIN_SAVE_SECS = 5;            // menos de 5 s vistos no crea entrada
 
 // Estado: espejo de `youtube/` en Firebase. IndexedDB guarda una copia para
 // pintar al momento al abrir.
 const state = { videos: {}, channels: {}, feed: {}, settings: {} };
 
-let section   = lsGet('yt-seccion') || 'medias';
+const SECTIONS = ['novedades', 'canales', 'ajustes'];
+let section   = SECTIONS.includes(lsGet('yt-seccion')) ? lsGet('yt-seccion') : 'novedades';
 let novedadesTab = 'vlog';   // 'vlog' | 'podcast' | 'sin' | 'terminados'
 let cloudReady = false;
 let refreshing = false;
@@ -636,21 +635,13 @@ function removeChannel(id) {
 }
 
 // ===========================================================================
-// VÍDEOS A MEDIAS
+// VÍDEOS TERMINADOS
 // ===========================================================================
 
 function videosByStatus(status) {
   return Object.values(state.videos)
-    .filter(v => (v.status || 'medias') === status)
+    .filter(v => v.status === status)
     .sort((a, b) => (b.updatedAt || 0) - (a.updatedAt || 0));
-}
-
-function setStatus(id, status) {
-  const v = state.videos[id];
-  if (!v) return;
-  const updates = { ['videos/' + id + '/status']: status, ['videos/' + id + '/updatedAt']: Date.now() };
-  if (status === 'medias' && v.duration && v.position >= v.duration * DONE_RATIO) updates['videos/' + id + '/position'] = 0;
-  patch(updates);
 }
 
 function removeVideo(id) {
@@ -659,282 +650,27 @@ function removeVideo(id) {
   patch({ ['videos/' + id]: null });
 }
 
-async function videoMeta(id) {
-  const base = { id, title: '', channelTitle: '', channelId: '', duration: 0 };
-  const f = state.feed[id];
-  if (f) return { ...base, title: f.title, channelTitle: f.channelTitle, channelId: f.channelId, duration: f.duration || 0 };
-  if (!state.settings.apiKey) return base;
-  try {
-    const d = (await fetchVideoDetails([id]))[id];
-    if (!d) return base;
-    return {
-      ...base,
-      title: d.snippet.title,
-      channelTitle: d.snippet.channelTitle,
-      channelId: d.snippet.channelId,
-      duration: parseIsoDuration(d.contentDetails?.duration),
-    };
-  } catch (e) { return base; }
-}
-
-// ===========================================================================
-// REPRODUCTOR (YouTube IFrame API)
-// ===========================================================================
-
-let ytReadyResolve;
-const ytReady = new Promise(r => { ytReadyResolve = r; });
-window.onYouTubeIframeAPIReady = () => ytReadyResolve();
-(function loadYtApi() {
-  const s = document.createElement('script');
-  s.src = 'https://www.youtube.com/iframe_api';
-  document.head.appendChild(s);
-})();
-
-let player = null;
-let current = null;     // { id, meta, lastSaved }
-let saveTimer = null;
-
-async function openPlayer(id) {
-  const existing = state.videos[id];
-  const meta = existing ? { ...existing } : await videoMeta(id);
-  let start = existing?.position || 0;
-  if (existing && existing.duration && start >= existing.duration * DONE_RATIO) start = 0;   // terminado: desde el principio
-  start = Math.max(0, start - 3);   // unos segundos antes, para retomar el hilo
-
-  current = { id, meta, lastSaved: existing ? existing.position : null, ended: false };
-  $('player-title').textContent = meta.title || 'Vídeo de YouTube';
-  updatePlayerSub();
-  $('player-open-yt').href = ytUrl(id, start);
-  $('player-overlay').hidden = false;
-  document.body.style.overflow = 'hidden';
-
-  await ytReady;
-  if (!current || current.id !== id) return;
-  if (!player) {
-    player = new YT.Player('player', {
-      videoId: id,
-      playerVars: { start: Math.floor(start), autoplay: 1, rel: 0, playsinline: 1 },
-      events: { onStateChange: onPlayerState },
-    });
-  } else {
-    player.loadVideoById({ videoId: id, startSeconds: Math.floor(start) });
-  }
-  clearInterval(saveTimer);
-  saveTimer = setInterval(() => savePosition(false), 5000);
-}
-
-function onPlayerState(e) {
-  if (!current) return;
-  if (e.data === YT.PlayerState.PAUSED) savePosition(true);
-  if (e.data === YT.PlayerState.ENDED) { current.ended = true; savePosition(true); }
-  if (e.data === YT.PlayerState.PLAYING) {
-    // El reproductor sabe el título aunque no haya clave
-    const data = player.getVideoData?.() || {};
-    if (!current.meta.title && data.title) {
-      current.meta.title = data.title;
-      $('player-title').textContent = data.title;
-    }
-    if (!current.meta.channelTitle && data.author) current.meta.channelTitle = data.author;
-    updatePlayerSub();
-  }
-}
-
-function updatePlayerSub() {
-  if (!current) return;
-  const v = state.videos[current.id];
-  const parts = [];
-  if (current.meta.channelTitle) parts.push(current.meta.channelTitle);
-  if (v && v.status === 'terminado') parts.push('Terminado');
-  else if (v && v.position) parts.push(`Guardado en ${fmtTime(v.position)}` + (v.duration ? ` de ${fmtTime(v.duration)}` : ''));
-  else parts.push('Se guarda solo por dónde vas');
-  $('player-sub').textContent = parts.join(' · ');
-}
-
-function savePosition(force) {
-  if (!player || !current || typeof player.getCurrentTime !== 'function') return;
-  const t = Math.floor(player.getCurrentTime() || 0);
-  const d = Math.floor(player.getDuration() || 0) || current.meta.duration || 0;
-  const id = current.id;
-  const existing = state.videos[id];
-
-  if (!existing && t < MIN_SAVE_SECS && !current.ended) return;   // solo lo ha abierto
-  if (!force && current.lastSaved != null && Math.abs(t - current.lastSaved) < MIN_SAVE_SECS) return;
-
-  const done = current.ended || (d && t >= d * DONE_RATIO);
-  const now = Date.now();
-  const data = player.getVideoData?.() || {};
-  const v = {
-    ...(existing || {}),
-    id,
-    title: existing?.title || current.meta.title || data.title || '',
-    channelTitle: existing?.channelTitle || current.meta.channelTitle || data.author || '',
-    channelId: existing?.channelId || current.meta.channelId || '',
-    duration: d,
-    position: done ? d : t,
-    status: done ? 'terminado' : 'medias',
-    addedAt: existing?.addedAt || now,
-    updatedAt: now,
-  };
-  const updates = { ['videos/' + id]: v };
-  if (state.feed[id] && state.feed[id].state === 'nuevo') updates['feed/' + id + '/state'] = 'visto';
-  current.lastSaved = t;
-  patch(updates);
-  $('player-open-yt').href = ytUrl(id, t);
-  updatePlayerSub();
-}
-
-function closePlayer() {
-  if (!current) return;
-  savePosition(true);
-  clearInterval(saveTimer);
-  try { player && player.stopVideo(); } catch (e) {}
-  current = null;
-  $('player-overlay').hidden = true;
-  document.body.style.overflow = '';
-}
-
-function markCurrentDone() {
-  if (!current) return;
-  if (player && typeof player.getDuration === 'function') {
-    current.ended = true;
-    savePosition(true);
-  }
-  if (!state.videos[current.id]) {
-    // Aún no se había guardado (el reproductor no llegó a cargar)
-    const now = Date.now();
-    patch({ ['videos/' + current.id]: { ...current.meta, position: current.meta.duration || 0, status: 'terminado', addedAt: now, updatedAt: now } });
-  }
-  closePlayer();
-  toast('Terminado: lo tienes en Novedades → Terminados');
-}
-
-// ===========================================================================
-// MODAL: añadir vídeo / editar minuto
-// ===========================================================================
-
-let modalMode = null;   // { type: 'add' } | { type: 'edit', id }
-
-function openModal(mode) {
-  modalMode = mode;
-  $('modal-error').textContent = '';
-  if (mode.type === 'add') {
-    $('modal-title').textContent = 'Añadir vídeo a medias';
-    $('modal-url-field').hidden = false;
-    $('modal-url').value = '';
-    $('modal-time').value = '';
-  } else {
-    const v = state.videos[mode.id];
-    $('modal-title').textContent = 'Minuto por el que vas';
-    $('modal-url-field').hidden = true;
-    $('modal-time').value = v?.position ? fmtTime(v.position) : '';
-  }
-  $('modal-overlay').hidden = false;
-  setTimeout(() => (mode.type === 'add' ? $('modal-url') : $('modal-time')).focus(), 30);
-}
-
-function closeModal() {
-  $('modal-overlay').hidden = true;
-  modalMode = null;
-}
-
-// Si pegan un enlace con ?t=, rellena el minuto
-$('modal-url').addEventListener('input', () => {
-  const p = parseVideoUrl($('modal-url').value);
-  if (p && p.t && !$('modal-time').value) $('modal-time').value = fmtTime(p.t);
-});
-
-$('modal-form').addEventListener('submit', async e => {
-  e.preventDefault();
-  if (!modalMode) return;
-  const secs = parseTime($('modal-time').value);
-  if (secs == null) { $('modal-error').textContent = 'No entiendo ese minuto. Prueba con 12:30.'; return; }
-  const now = Date.now();
-
-  if (modalMode.type === 'edit') {
-    const id = modalMode.id;
-    const v = state.videos[id];
-    if (!v) { closeModal(); return; }
-    const done = v.duration && secs >= v.duration * DONE_RATIO;
-    patch({ ['videos/' + id]: { ...v, position: secs, status: done ? 'terminado' : 'medias', updatedAt: now } });
-    closeModal();
-    return;
-  }
-
-  const parsed = parseVideoUrl($('modal-url').value);
-  if (!parsed) { $('modal-error').textContent = 'Ese enlace no parece de un vídeo de YouTube.'; return; }
-  const id = parsed.id;
-  const btn = $('modal-submit');
-  btn.disabled = true;
-  btn.textContent = 'Guardando…';
-  const meta = state.videos[id] ? state.videos[id] : await videoMeta(id);
-  btn.disabled = false;
-  btn.textContent = 'Guardar';
-  const updates = {
-    ['videos/' + id]: {
-      ...meta,
-      id,
-      position: secs,
-      status: 'medias',
-      addedAt: state.videos[id]?.addedAt || now,
-      updatedAt: now,
-    },
-  };
-  if (state.feed[id]) updates['feed/' + id + '/state'] = 'visto';
-  patch(updates);
-  closeModal();
-  toast(meta.title ? 'Añadido' : 'Añadido. El título aparecerá cuando lo abras.');
-});
-
-$('modal-cancel').addEventListener('click', closeModal);
-$('modal-overlay').addEventListener('click', e => { if (e.target === $('modal-overlay')) closeModal(); });
-
 // ===========================================================================
 // PINTADO
 // ===========================================================================
 
 const ICONS = {
-  play: '<svg viewBox="0 0 24 24" fill="none"><path d="M8 5.5v13l10.5-6.5L8 5.5z" stroke="currentColor" stroke-width="1.6" stroke-linejoin="round"/></svg>',
-  clock: '<svg viewBox="0 0 24 24" fill="none"><circle cx="12" cy="12" r="8.5" stroke="currentColor" stroke-width="1.6"/><path d="M12 7.5V12l3 2" stroke="currentColor" stroke-width="1.6" stroke-linecap="round"/></svg>',
   external: '<svg viewBox="0 0 24 24" fill="none"><path d="M14 4h6v6M20 4l-9 9M18 14v4a2 2 0 0 1-2 2H6a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2h4" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"/></svg>',
   check: '<svg viewBox="0 0 24 24" fill="none"><path d="M5 12.5l4.5 4.5L19 7.5" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/></svg>',
-  undo: '<svg viewBox="0 0 24 24" fill="none"><path d="M9 14L4 9l5-5" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"/><path d="M4 9h10.5a5.5 5.5 0 0 1 0 11H11" stroke="currentColor" stroke-width="1.6" stroke-linecap="round"/></svg>',
   trash: '<svg viewBox="0 0 24 24" fill="none"><path d="M4 7h16M9 7V4.5h6V7M6.5 7l1 12.5h9l1-12.5" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"/></svg>',
   x: '<svg viewBox="0 0 24 24" fill="none"><path d="M6 6l12 12M18 6L6 18" stroke="currentColor" stroke-width="1.6" stroke-linecap="round"/></svg>',
 };
 
-function thumbHtml(id, { duration, pct } = {}) {
-  return `<button type="button" class="video-thumb" data-act="play" data-id="${esc(id)}" aria-label="Ver">
+// Miniatura y título abren el vídeo en YouTube
+function thumbHtml(id, { duration } = {}) {
+  return `<a class="video-thumb" href="${ytUrl(id, 0)}" target="_blank" rel="noopener" aria-label="Abrir en YouTube">
     <img src="${thumbUrl(id)}" alt="" loading="lazy" />
     ${duration ? `<span class="duration">${fmtTime(duration)}</span>` : ''}
-    ${pct != null ? `<span class="progress"><span style="width:${Math.min(100, Math.max(2, pct))}%"></span></span>` : ''}
-  </button>`;
+  </a>`;
 }
 
-function renderMedias() {
-  const list = videosByStatus('medias');
-  const el = $('medias-list');
-  if (!list.length) {
-    el.innerHTML = `<li class="empty"><b>No tienes vídeos a medias</b>Abre uno desde Novedades o añade un enlace. Mientras lo ves aquí, la app apunta sola por dónde vas.
-      <br><button type="button" class="btn btn-primary" data-act="add">Añadir vídeo</button></li>`;
-    return;
-  }
-
-  el.innerHTML = list.map(v => {
-    const pct = v.duration ? (v.position / v.duration) * 100 : null;
-    return `<li class="video-item">
-      ${thumbHtml(v.id, { duration: v.duration, pct })}
-      <div class="video-text">
-        <button type="button" class="video-title" data-act="play" data-id="${esc(v.id)}">${esc(v.title || 'Vídeo de YouTube')}</button>
-        <p class="video-meta">${v.channelTitle ? esc(v.channelTitle) + ' · ' : ''}<b>${fmtTime(v.position)}</b>${
-          v.duration ? ` de ${fmtTime(v.duration)} · quedan ${fmtTime(v.duration - v.position)}` : ''}</p>
-      </div>
-      <div class="video-actions">
-        <button type="button" class="icon-btn" data-act="edit" data-id="${esc(v.id)}" data-tip="Cambiar minuto">${ICONS.clock}</button>
-        <a class="icon-btn" href="${ytUrl(v.id, v.position)}" target="_blank" rel="noopener" data-tip="Abrir en YouTube">${ICONS.external}</a>
-        <button type="button" class="icon-btn" data-act="done" data-id="${esc(v.id)}" data-tip="Marcar como terminado">${ICONS.check}</button>
-      </div>
-    </li>`;
-  }).join('');
+function titleHtml(id, title) {
+  return `<a class="video-title" href="${ytUrl(id, 0)}" target="_blank" rel="noopener">${esc(title || 'Vídeo de YouTube')}</a>`;
 }
 
 // Pestaña Terminados de Novedades
@@ -948,12 +684,11 @@ function renderTerminados() {
   el.innerHTML = `<ul class="video-list">${list.map(v => `<li class="video-item">
     ${thumbHtml(v.id, { duration: v.duration })}
     <div class="video-text">
-      <button type="button" class="video-title" data-act="play" data-id="${esc(v.id)}">${esc(v.title || 'Vídeo de YouTube')}</button>
+      ${titleHtml(v.id, v.title)}
       <p class="video-meta">${v.channelTitle ? esc(v.channelTitle) + ' · ' : ''}Terminado ${relTime(v.updatedAt)}</p>
     </div>
     <div class="video-actions">
       <a class="icon-btn" href="${ytUrl(v.id, 0)}" target="_blank" rel="noopener" data-tip="Abrir en YouTube">${ICONS.external}</a>
-      <button type="button" class="icon-btn" data-act="undo" data-id="${esc(v.id)}" data-tip="Volver a A medias">${ICONS.undo}</button>
       <button type="button" class="icon-btn danger" data-act="remove" data-id="${esc(v.id)}" data-tip="Quitar">${ICONS.trash}</button>
     </div>
   </li>`).join('')}</ul>`;
@@ -1012,13 +747,12 @@ function renderNovedades() {
   el.innerHTML = `<ul class="video-list">${pending.map(f => `<li class="video-item">
       ${thumbHtml(f.id, { duration: f.live === 'none' ? f.duration : 0 })}
       <div class="video-text">
-        <button type="button" class="video-title" data-act="play" data-id="${esc(f.id)}">${esc(f.title)}</button>
+        ${titleHtml(f.id, f.title)}
         <p class="video-meta">${esc(f.channelTitle)} · ${feedAge(f.publishedAt)}${
           f.live === 'upcoming' ? '<span class="tag">Próximamente</span>' :
           f.live === 'live' ? '<span class="tag">En directo</span>' : ''}</p>
       </div>
       <div class="video-actions">
-        <button type="button" class="icon-btn" data-act="play" data-id="${esc(f.id)}" data-tip="Ver">${ICONS.play}</button>
         <a class="icon-btn" href="${ytUrl(f.id, 0)}" target="_blank" rel="noopener" data-tip="Abrir en YouTube">${ICONS.external}</a>
         <button type="button" class="icon-btn" data-act="feed-done" data-id="${esc(f.id)}" data-tip="Marcar como terminado">${ICONS.check}</button>
         <button type="button" class="icon-btn" data-act="dismiss" data-id="${esc(f.id)}" data-tip="Descartar">${ICONS.x}</button>
@@ -1075,8 +809,7 @@ function render() {
   badge.textContent = n > 99 ? '99+' : n;
   document.title = n ? `(${n}) YouTube` : 'YouTube';
 
-  if (section === 'medias') renderMedias();
-  else if (section === 'novedades') renderNovedades();
+  if (section === 'novedades') renderNovedades();
   else if (section === 'canales') renderCanales();
   else if (section === 'ajustes') renderAjustes();
 }
@@ -1107,11 +840,6 @@ document.querySelector('.content').addEventListener('click', e => {
   if (!el) return;
   const id = el.dataset.id;
   switch (el.dataset.act) {
-    case 'play': openPlayer(id); break;
-    case 'add': openModal({ type: 'add' }); break;
-    case 'edit': openModal({ type: 'edit', id }); break;
-    case 'done': setStatus(id, 'terminado'); toast('Terminado: lo tienes en Novedades → Terminados'); break;
-    case 'undo': setStatus(id, 'medias'); break;
     case 'remove': removeVideo(id); break;
     case 'feed-done': markFeedDone(id); toast('Terminado: lo tienes en la pestaña Terminados'); break;
     case 'dismiss': dismissFeed(id); break;
@@ -1120,7 +848,6 @@ document.querySelector('.content').addEventListener('click', e => {
   }
 });
 
-$('add-video-btn').addEventListener('click', () => openModal({ type: 'add' }));
 $('refresh-btn').addEventListener('click', () => refreshFeed());
 $('dismiss-all-btn').addEventListener('click', dismissAllFeed);
 
@@ -1145,22 +872,6 @@ $('apikey-form').addEventListener('submit', e => {
 
 $('hide-shorts').addEventListener('change', e => {
   patch({ 'settings/hideShorts': e.target.checked });
-});
-
-$('player-close').addEventListener('click', closePlayer);
-$('player-done').addEventListener('click', markCurrentDone);
-$('player-overlay').addEventListener('click', e => { if (e.target === $('player-overlay')) closePlayer(); });
-
-document.addEventListener('keydown', e => {
-  if (e.key !== 'Escape') return;
-  if (!$('modal-overlay').hidden) closeModal();
-  else if (!$('player-overlay').hidden) closePlayer();
-});
-
-// Si se cierra la pestaña con un vídeo abierto, que no se pierda el minuto
-window.addEventListener('pagehide', () => { if (current) savePosition(true); });
-document.addEventListener('visibilitychange', () => {
-  if (document.visibilityState === 'hidden' && current) savePosition(true);
 });
 
 // ===========================================================================
